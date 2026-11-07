@@ -66,17 +66,37 @@ def free():
         pass
 
 
-def run(graph, poll=3):
-    """Queue an API-format graph and wait for it; returns the history entry."""
+def run(graph, poll=3, timeout=7200, lost_after=90):
+    """Queue an API-format graph and wait for it; returns the history entry.
+
+    The wait must end in an error, not a hang. ComfyUI on this box dies under load and comes
+    back with an empty queue; the prompt is then gone, /history never lists it, and a bare
+    `while True` polls forever (measured: a supervisor sat 40 minutes on a lost prompt).
+    """
     pid = call('/prompt', {'prompt': graph, 'client_id': CLIENT})['prompt_id']
+    t0 = time.time()
     while True:
         time.sleep(poll)
         try:
             h = call(f'/history/{pid}')
         except Exception:          # the probe can time out while a big model loads; the job keeps running
+            if time.time() - t0 > timeout:
+                raise RuntimeError(f'prompt {pid}: no answer after {timeout}s')
             continue
         if pid in h:
             return h[pid]
+        elapsed = time.time() - t0
+        if elapsed > lost_after:
+            try:
+                q = call('/queue')
+                alive = any(i[1] == pid for i in q.get('queue_running', [])) or \
+                        any(i[1] == pid for i in q.get('queue_pending', []))
+            except Exception:
+                alive = True       # cannot tell; keep waiting until the timeout
+            if not alive:
+                raise RuntimeError(f'prompt {pid} vanished from the queue (ComfyUI restarted?)')
+        if elapsed > timeout:
+            raise RuntimeError(f'prompt {pid}: still running after {timeout}s')
 
 
 def error(entry):

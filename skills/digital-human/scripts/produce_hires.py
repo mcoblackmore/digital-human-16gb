@@ -19,7 +19,7 @@ static portrait.
 
 usage: produce_hires.py <episode.json> <voice.pt> <workdir> [draft_w] [draft_h]
 env: HIRES_ONLY=L07,L08  HIRES_REUSE=1  HIRES_RETRIES=2  HIRES_W=1600  HIRES_H=928
-     HIRES_CHAIN=video|frame|off  HIRES_RETRY_LINE=2  HIRES_UNTIL=L03
+     HIRES_CHAIN=ref1s|video|frame|off  HIRES_RETRY_LINE=2  HIRES_UNTIL=L03
      HIRES_CLEAN=1 (drop drafts/latents after the final check), HIRES_KEEP_REFINED=1
      HIRES_SAGE=1 (SageAttention, measured -28% per clip with no quality change)
      COMFY_URL, COMFY_OUTPUT, COMFY_RESTART, HIRES_PORTRAIT
@@ -34,10 +34,14 @@ UH = os.environ.get('HIRES_H', '928')
 RETRIES = int(os.environ.get('HIRES_RETRIES', '2'))
 LINE_RETRIES = int(os.environ.get('HIRES_RETRY_LINE', '2'))
 REUSE = os.environ.get('HIRES_REUSE', '1') == '1'
-# off | frame | video. Measured on a two-clip seam (frame-to-frame delta at the cut, median
-# motion 0.43): none 13.54, frame 12.10, video 7.85; with the 6-frame join blend 3.84 / 3.41 /
-# 2.29. Video continuation costs 2.4x render time (862 s vs 360 s per clip).
-CHAIN = os.environ.get('HIRES_CHAIN', 'video')
+# off | frame | video | ref1s
+# Measured at 1600x928 after the refine, seam frame-delta against normal motion:
+#   off    6.59   (no continuation)
+#   video  ~7.85  at 2.4x draft cost  -- the whole previous clip as reference
+#   ref1s  no spike (max 2.56 sits inside a clip) at +35% draft cost
+# ref1s wins: the last second of the previous clip is enough, and unlike a full-clip
+# reference it does not make the model try to match the whole take.
+CHAIN = os.environ.get('HIRES_CHAIN', 'ref1s')
 FORCE = os.environ.get('COMFY_FORCE', '1') == '1'
 # Measured on L03 (158 frames, 1600x928): draft 421->330 s, refine 721->491 s, quality unchanged
 # (sharp 279->269 / 160->161). Needs the SageAttention wheel built for ComfyUI's interpreter.
@@ -143,7 +147,17 @@ def ensure_comfy():
                     "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*python_embeded*' } | "
                     "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
                    capture_output=True, text=True)
-    time.sleep(5)
+    # Wait for the port to actually be released. Restarting 5 s after the kill was flaky all
+    # evening: the new instance failed to bind and exited, and the supervisor then sat in its
+    # 300 s liveness loop looking like a hang.
+    for _ in range(30):
+        time.sleep(2)
+        r = subprocess.run(['powershell', '-NoProfile', '-Command',
+                            "(Get-NetTCPConnection -LocalPort 8189 -State Listen -ErrorAction SilentlyContinue | "
+                            "Measure-Object).Count"],
+                           capture_output=True, text=True)
+        if r.stdout.strip() in ('0', ''):
+            break
     subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', RESTART],
                    capture_output=True, text=True)
     for _ in range(60):
@@ -204,6 +218,14 @@ def load_manifest():
 
 def save_manifest(m):
     json.dump(m, open(MANIFEST, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+
+def tail_1s(clip, out_mp4):
+    """Last second of a finished clip, for the ref1s continuation mode."""
+    r = run(['ffmpeg', '-y', '-v', 'error', '-sseof', '-1', '-i', clip,
+             '-c:v', 'libx264', '-crf', '15', '-pix_fmt', 'yuv420p',
+             '-c:a', 'aac', '-b:a', '192k', out_mp4], what='tail_1s', allow_fail=True)
+    return out_mp4 if r.returncode == 0 and os.path.exists(out_mp4) else None
 
 
 def last_frame_of(path, out_png):
@@ -355,6 +377,12 @@ def render_line(ln):
                        H3_SAGE='1' if SAGE else '0')
             if CHAIN == 'video' and prev_clip:
                 env['H3_REF_VIDEO'] = prev_clip
+            elif CHAIN == 'ref1s' and prev_clip:
+                tail = tail_1s(prev_clip, os.path.join(frames_dir, f'{tag}_ref1s.mp4'))
+                if tail:
+                    env['H3_REF_VIDEO'] = tail
+                else:
+                    print(f'  {tag}: tail_1s failed, drafting without continuation', flush=True)
             elif CHAIN == 'frame' and prev_frame:
                 env['H3_FIRST_FRAME'] = prev_frame
             if not comfy_alive() and not ensure_comfy():
@@ -413,6 +441,9 @@ for ln in lines:
             save_manifest(done)
             # the next clip continues from this one: prefer the draft (same resolution as the
             # next draft) over the refined clip
+            # the reference must match the next draft's resolution: feeding the 1600x928
+            # refined clip into an 896x512 draft measured 6.08 at the seam, while the 896x512
+            # draft as reference measured no spike at all
             prev_clip = draft or got
             if CHAIN == 'frame':
                 prev_frame = last_frame_of(got, os.path.join(frames_dir, f'{tag}_last.png')) or prev_frame
@@ -433,7 +464,12 @@ if not clips:
     raise StepError('nothing refined')
 
 out = os.path.join(work, 'episode_hires.mp4')
-r = run([py, os.path.join(here, 'join_clips.py'), out] + clips, what='join')
+join_env = dict(os.environ)
+if CHAIN == 'ref1s':
+    # measured: aligning clips that already continue each other reintroduces the jump
+    # (raw 5.75 -> 21.30), so the warp is skipped in this mode
+    join_env['JC_ALIGN'] = '0'
+r = run([py, os.path.join(here, 'join_clips.py'), out] + clips, join_env, what='join')
 print(r.stdout.strip()[-500:], flush=True)
 info = verify(out, 'joined episode')
 # join trims leading/trailing silence per clip, so compare against what it reports, not the
