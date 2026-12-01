@@ -108,6 +108,33 @@ description: 用开源模型在本地做一个 AI 数字人主播：用文字写
 4. **更省时间的替代**：只做第 1 步（896×512 草稿 330 秒），分辨率够用就别精修。
 5. **最终放大到 1080p+**：视频作者的免费方案是 RTX VSR（`DenoRTXVFXVideoFinisher`，不到 1 分钟）；付费方案约 6 分钟。都不如上面的 latent 精修保脸。
 
+### 3A-2c. pi-H3 直出（FL2VA + AudioSync，实验分支 `feat/pi-h3-fl2va-direct`）
+
+pi-H3 1.0 的 2/4 步蒸馏适配器**只支持 FL2VA**，没有 ref2va。所以这不是给现有草稿挂一个 LoRA，而是换基座：首帧=定稿脸，音频仍由 `PixaromaH3AudioSync` 冻结，pi-Flow 调度 4 步 + DWD 一次出片，草稿/精修两段全部消失。
+
+```
+FL2VA + pi-H3 4 步 + DWD，1280×800 直出（~8 s / 192 帧）
+  → join_clips 裁底部 10%（JC_CROP=0.10）→ 1280×720
+```
+
+- **先验闸门再替换生产**：8 s 720p ≤400 s；口型相关 ≥0.15（生产 0.188，HyperFlow 0.042 被否）；身份 sim ≥0.75；音轨与配音一致（AudioSync 冻结，不是模型重念）。
+- **模型（约 25 GB）**：见 `reference/models.md` 的 pi-H3 表；`ComfyUI-piFlow` 必须有，`ComfyUI-Spark-H3` 可选。
+- **入口**：`produce_pi.py`（固定 `HIRES_ENGINE=pi`、render 1280×800、crop 0.10、TEMPO 1.2）。
+- **单段试跑**（先量口型和身份，别直接跑整片）：
+
+```bat
+set H3_PI_STEPS=4
+python scripts\h3_pi.py 定稿脸.png 配音.wav pi_out "英文提示词" 1280 800
+:: 整片
+python scripts\produce_pi.py episode.json voice.pt work_pi 1280 800
+```
+
+- **2 步预览**：`H3_PI_STEPS=2`（适配器自动切 2 步、`max_raw_t=0.93`），用于挑动作/机位；质量不够再 4 步定稿。
+- **注意力**：`H3_PI_SPARK=1`（SM89 包，`sparse_scope=target-video`）或 `H3_PI_SAGE=1`，二选一；都不开是 dense 基线。
+- **限制**：不支持 `HIRES_CHAIN=ref1s|video`（FL2VA 没有参考视频输入），只支持 `off|frame`；DWD 适配器必须配 `DWD Decode`，非 DWD 适配器设 `H3_PI_NO_DWD=1`。
+- **DWD 与 AudioSync 的接口风险**：若 `DWD Decode` 报 `No DWD pixels for this latent`，先用 `H3_PI_NO_SYNC=1` 对照，确认是音频冻结导致；仍报就换非 DWD 适配器（`pi_h3_4step_adapter.safetensors`）+ `H3_PI_NO_DWD=1`。
+- **未验证点**：官方没在 FL2VA 上验证过 AudioSync。若口型相关 <0.15，这条路只保留 2 步预览，说话仍走 3A。
+
 ### 3A-3. SageAttention：每个环节省 22–32%（16 GB / sm89 实测）
 
 H3 的注意力是整条链路最重的开销。装上 SageAttention 后**画质不变、时间直接降**，而且和别的优化正交，可以叠加。

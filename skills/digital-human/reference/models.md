@@ -45,6 +45,21 @@ H3 的音频锁定靠 **ComfyUI-Pixaroma** 的 `PixaromaH3AudioSync` 节点，�
 
 插件：`Deno2026/comfyui-deno-custom-nodes`（`DenoResolutionSetup`、`DenoRTXVFXVideoFinisher` 等；精修脚本只用核心节点，装它是为了跑作者的原始工作流）。
 
+## pi-H3 直出（FL2VA，实验分支）：约 25 GB
+
+pi-H3 的 2/4 步适配器只认 **FL2VA** 基座，和上面的 ref2va 是两套模型。模型页：https://huggingface.co/Lakonik/pi-H3
+
+| 文件夹 | 文件 | 大小 | 说明 |
+|---|---|---|---|
+| diffusion_models | minimax_h3_fl2va_pruned_int8_convrot.safetensors | 19.5 GB | FL2VA 基座（https://huggingface.co/Comfy-Org/MiniMax-H3） |
+| loras | pi_h3_4step_dwd_adapter_int8_convrot.safetensors | 2.19 GB | 4 步 + DWD，正式出片用 |
+| loras | pi_h3_2step_dwd_adapter_int8_convrot.safetensors | 2.19 GB | 2 步，预览用 |
+| vae | minimax_h3_video_vae_int8_convrot.safetensors | — | 首帧编码 / 非 DWD 解码（https://huggingface.co/Comfy-Org/MiniMax-H3） |
+| text_encoders | qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors | 14.6 GB | 复用上面的 |
+| vae | minimax_h3_audio_vae_fp32.safetensors | 0.58 GB | 复用上面的 |
+
+插件：**ComfyUI-piFlow**（`Load LakonLab Adapter`、`pi-Flow Scheduler`、`DWD Decode`，必需）；**ComfyUI-Spark-H3**（`MiniMaxH3SparkAttentionSM89`，Windows SM89 包，可选）；`ComfyUI-Pixaroma` 的 AudioSync 仍是音频锁定的关键。
+
 ## 开口说话（24 GB 以上显存路线）：Wan + InfiniteTalk，约 36 GB
 
 InfiniteTalk：https://github.com/MeiGen-AI/InfiniteTalk ，Wan2.1：https://github.com/Wan-Video/Wan2.1 （都是 Apache 2.0）
@@ -67,6 +82,8 @@ InfiniteTalk：https://github.com/MeiGen-AI/InfiniteTalk ，Wan2.1：https://git
 |---|---|---|
 | ComfyUI-WanVideoWrapper https://github.com/kijai/ComfyUI-WanVideoWrapper | 在 ComfyUI 里跑 Wan2.1 和 InfiniteTalk | 088128b（2026-05-24） |
 | **ComfyUI-Pixaroma** https://github.com/pixaroma/ComfyUI-Pixaroma | H3 的音频锁定（`PixaromaH3AudioSync`）、latent 放大、时间线 | main（2026-11） |
+| **ComfyUI-piFlow** https://github.com/Lakonik/ComfyUI-piFlow | pi-H3 适配器加载、pi-Flow 调度、DWD 解码（`h3_pi.py` 必需） | main（2026-11） |
+| **ComfyUI-Spark-H3** https://github.com/zechengtang/Spark-H3 | H3 块稀疏注意力（SM89 Windows 包，可选） | comfyui-v0.2.0 |
 | **ComfyUI-SeedVR2_VideoUpscaler** https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler | 后置放大到 1280 | main（2026-11） |
 | ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes | 缩放图片、取尺寸 | f20bdd5（2026-10-19） |
 | ComfyUI-VideoHelperSuite https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite | 读视频、存视频 | 4d907be（2026-09-01） |

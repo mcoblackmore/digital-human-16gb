@@ -19,6 +19,11 @@ static portrait.
 
 usage: produce_hires.py <episode.json> <voice.pt> <workdir> [draft_w] [draft_h]
 env: HIRES_ONLY=L07,L08  HIRES_REUSE=1  HIRES_RETRIES=2  HIRES_W=1600  HIRES_H=928
+     HIRES_ENGINE=ref2va|pi  (pi = FL2VA + pi-H3 DWD, one render per line, no draft/refine;
+        draft_w x draft_h becomes the render size; see h3_pi.py)
+     H3_PI_STEPS=4|2  H3_PI_SPARK=1  H3_PI_SAGE=1  H3_PI_SCOPE=target-video  H3_PI_TOPK=0.2
+     H3_PI_UNET, H3_PI_VAE, H3_PI_ADAPTER  (pi model files; defaults in h3_pi.py)
+     HIRES_QC_RETRY=1 (pi: re-render on a bad qc_clips score; default off for calibration)
      HIRES_CHAIN=ref1s|video|frame|off  HIRES_RETRY_LINE=2  HIRES_UNTIL=L03
      HIRES_CLEAN=1 (drop drafts/latents after the final check), HIRES_KEEP_REFINED=1
      HIRES_SAGE=1 (SageAttention, measured -28% per clip with no quality change)
@@ -31,6 +36,11 @@ DW = sys.argv[4] if len(sys.argv) > 4 else '896'
 DH = sys.argv[5] if len(sys.argv) > 5 else '512'
 UW = os.environ.get('HIRES_W', '1600')
 UH = os.environ.get('HIRES_H', '928')
+# ref2va = proven draft -> refiner chain. pi = FL2VA + pi-H3 DWD adapters, single render.
+# pi-H3 1.0 has no ref2va adapter, so this is a different base model, not a toggle on the draft.
+ENGINE = os.environ.get('HIRES_ENGINE', 'ref2va')
+if ENGINE not in ('ref2va', 'pi'):
+    raise SystemExit(f'HIRES_ENGINE must be ref2va or pi, got {ENGINE!r}')
 RETRIES = int(os.environ.get('HIRES_RETRIES', '2'))
 LINE_RETRIES = int(os.environ.get('HIRES_RETRY_LINE', '2'))
 REUSE = os.environ.get('HIRES_REUSE', '1') == '1'
@@ -41,11 +51,26 @@ REUSE = os.environ.get('HIRES_REUSE', '1') == '1'
 #   ref1s  no spike (max 2.56 sits inside a clip) at +35% draft cost
 # ref1s wins: the last second of the previous clip is enough, and unlike a full-clip
 # reference it does not make the model try to match the whole take.
-CHAIN = os.environ.get('HIRES_CHAIN', 'ref1s')
+CHAIN = os.environ.get('HIRES_CHAIN', 'off' if ENGINE == 'pi' else 'ref1s')
+# FL2VA conditions on the first/last frame only; it has no reference-video input.
+if ENGINE == 'pi' and CHAIN not in ('off', 'frame'):
+    raise SystemExit(f'HIRES_CHAIN={CHAIN} is not available with HIRES_ENGINE=pi (off|frame)')
 FORCE = os.environ.get('COMFY_FORCE', '1') == '1'
 # Measured on L03 (158 frames, 1600x928): draft 421->330 s, refine 721->491 s, quality unchanged
 # (sharp 279->269 / 160->161). Needs the SageAttention wheel built for ComfyUI's interpreter.
 SAGE = os.environ.get('HIRES_SAGE', '1') == '1'
+# pi path model files (FL2VA base + step-matched DWD adapter + int8 video VAE)
+PI_UNET = os.environ.get('H3_PI_UNET', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors')
+PI_VAE = os.environ.get('H3_PI_VAE', 'minimax_h3_video_vae_int8_convrot.safetensors')
+PI_STEPS = os.environ.get('H3_PI_STEPS', '4')
+if PI_STEPS not in ('2', '4'):
+    raise SystemExit(f'H3_PI_STEPS must be 2 or 4, got {PI_STEPS!r}')
+PI_ADAPTER = os.environ.get('H3_PI_ADAPTER') or (
+    'pi_h3_2step_dwd_adapter_int8_convrot.safetensors' if PI_STEPS == '2'
+    else 'pi_h3_4step_dwd_adapter_int8_convrot.safetensors')
+# qc_clips thresholds were calibrated on the 8-step draft, not on FL2VA; log by default and
+# only spend another full render on a bad score when the operator asks for it.
+QC_RETRY = os.environ.get('HIRES_QC_RETRY', '0') == '1'
 PROMPT = os.environ.get('HIRES_PROMPT',
                         'A man speaks directly to the camera in a warm study lined with bookshelves. '
                         'He sits still with his hands out of frame, no gestures. '
@@ -278,13 +303,23 @@ def cleanup(keep_refined=True, keep=None):
 
 def preflight(lines):
     problems = []
-    need = [(UNET, 'diffusion_models'), (CLIP, 'text_encoders'), (VAE, 'vae'),
-            (AVAE, 'vae'), (REFINER, 'loras')]
+    if ENGINE == 'pi':
+        need = [(PI_UNET, 'diffusion_models'), (CLIP, 'text_encoders'),
+                (PI_VAE, 'vae'), (AVAE, 'vae')]
+        loras = [PI_ADAPTER]
+        if int(PI_STEPS) not in (2, 4):
+            problems.append(f'H3_PI_STEPS must be 2 or 4, got {PI_STEPS}')
+        if int(DW) % 32 or int(DH) % 32:
+            problems.append(f'pi render size must be multiples of 32, got {DW}x{DH}')
+    else:
+        need = [(UNET, 'diffusion_models'), (CLIP, 'text_encoders'), (VAE, 'vae'),
+                (AVAE, 'vae'), (REFINER, 'loras')]
+        loras = [x.strip() for x in DRAFT_LORA.split(';') if x.strip()]
     for name, sub in need:
         p = os.path.join(MODELS, sub, name)
         if not os.path.exists(p):
             problems.append(f'model missing: {p}')
-    for lora in [x.strip() for x in DRAFT_LORA.split(';') if x.strip()]:
+    for lora in loras:
         p = os.path.join(MODELS, 'loras', lora)
         if not os.path.exists(p):
             problems.append(f'lora missing: {p}')
@@ -321,8 +356,12 @@ UNTIL = os.environ.get('HIRES_UNTIL', '').strip()
 if UNTIL:
     stop_at = int(UNTIL.lstrip('Ll'))
     lines = [l for l in lines if int(l['id']) <= stop_at]
-print(f'lines={len(lines)} only={sorted(ONLY) or "all"} draft={DW}x{DH} refine={UW}x{UH} '
-      f'chain={CHAIN}', flush=True)
+if ENGINE == 'pi':
+    print(f'lines={len(lines)} only={sorted(ONLY) or "all"} engine=pi render={DW}x{DH} '
+          f'{PI_STEPS} steps adapter={PI_ADAPTER} chain={CHAIN}', flush=True)
+else:
+    print(f'lines={len(lines)} only={sorted(ONLY) or "all"} draft={DW}x{DH} refine={UW}x{UH} '
+          f'chain={CHAIN}', flush=True)
 
 keep_awake()
 guard = sleep_guard_report()
@@ -336,6 +375,34 @@ if done:
 t_all = time.time()
 prev_frame = None
 prev_clip = None
+
+
+def render_pi_line(ln, tag, wav, frames, t0):
+    """One line on the FL2VA + pi-H3 path: a single DWD render, no draft, no refiner, no latent."""
+    for attempt in range(RETRIES + 1):
+        seed = 3 + attempt * 11
+        env = dict(os.environ, H3_LENGTH=str(frames), H3_SEED=str(seed),
+                   H3_PI_UNET=PI_UNET, H3_PI_VAE=PI_VAE, H3_PI_STEPS=PI_STEPS,
+                   H3_PI_ADAPTER=PI_ADAPTER, H3_CLIP=CLIP, H3_AVAE=AVAE)
+        if CHAIN == 'frame' and prev_frame:
+            env['H3_PI_FIRST_FRAME'] = prev_frame
+        if not comfy_alive() and not ensure_comfy():
+            raise StepError(f'{tag}: ComfyUI unavailable')
+        r = run([py, os.path.join(here, 'h3_pi.py'), ln['image'], wav, refined_dir,
+                 PROMPT, str(DW), str(DH)], env, what=f'{tag} pi render')
+        got = (last_json(r.stdout).get('files') or [None])[0]
+        if not got:
+            print(f'  seed {seed}: no output file', flush=True)
+            continue
+        info = verify(got, f'{tag} pi render')
+        q = run([py, os.path.join(here, 'qc_clips.py'), got], what=f'{tag} qc', allow_fail=True)
+        print(f'  seed {seed}: {q.stdout.strip()}', flush=True)
+        if q.returncode == 0 or not QC_RETRY:
+            print(f'  pi: {os.path.basename(got)} {info["duration"]:.2f}s '
+                  f'({time.time() - t0:.0f}s)', flush=True)
+            return got, None
+        print(f'  seed {seed}: qc flagged, retrying', flush=True)
+    raise StepError(f'{tag}: no clean pi render after {RETRIES + 1} seeds')
 
 
 def render_line(ln):
@@ -355,6 +422,8 @@ def render_line(ln):
                     what=f'{tag} wav probe').stdout.strip())
     frames = min(((int(dur * 24) + 1 - 5 + 16) // 17) * 17 + 5, 192)
     print(f'{tag}: {dur:.2f}s -> {frames} frames', flush=True)
+    if ENGINE == 'pi':
+        return render_pi_line(ln, tag, wav, frames, t0)
 
     def newest_latent(kind):
         # SaveLatent never overwrites: a re-render writes _00002_, _00003_... Picking the fixed

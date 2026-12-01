@@ -33,6 +33,10 @@ MODELS = [  # (ComfyUI model folder, file, what it is)
     ('loras', 'MiniMax-H3-Ref2VA-Acc-8Step_pruned_comfy.safetensors', 'hi-res: 8-step Acc LoRA'),
     ('loras', 'minimax_h3_dmd_ref2va_8step_turbo_pruned.safetensors', 'hi-res: 8-step dmd LoRA'),
     ('loras', 'minimax_h3_open_regenerate_2k_refiner_rank_16_bf16.safetensors', 'hi-res: refiner LoRA'),
+    ('diffusion_models', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'pi: H3 FL2VA base'),
+    ('loras', 'pi_h3_4step_dwd_adapter_int8_convrot.safetensors', 'pi: 4-step DWD adapter'),
+    ('loras', 'pi_h3_2step_dwd_adapter_int8_convrot.safetensors', 'pi: 2-step DWD adapter'),
+    ('vae', 'minimax_h3_video_vae_int8_convrot.safetensors', 'pi: H3 video VAE int8'),
 ]
 NODES = {  # node class -> where it comes from
     'TextEncodeQwenImageEditPlus': 'ComfyUI itself (update ComfyUI)',
@@ -52,6 +56,11 @@ NODES = {  # node class -> where it comes from
     'MinimaxH3LatentUpscaler3D': 'Comfyui_Minimax_h3_latent_Upscaler',
     'SplitSigmas': 'ComfyUI itself',
     'SetLatentNoiseMask': 'ComfyUI itself',
+    'MiniMaxH3ImageToVideo': 'ComfyUI itself (update ComfyUI)',
+    'MiniMaxH3SigmaShift': 'ComfyUI itself (update ComfyUI)',
+    'Load LakonLab Adapter': 'ComfyUI-piFlow',
+    'pi-Flow Scheduler': 'ComfyUI-piFlow',
+    'DWD Decode': 'ComfyUI-piFlow',
 }
 PACKAGES = {  # import name -> pip name, step
     'cv2': ('opencv-python', 'face checks, 底稿'), 'insightface': ('insightface', 'face checks'),
