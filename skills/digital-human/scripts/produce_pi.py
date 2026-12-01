@@ -6,11 +6,13 @@ What differs from produce_720p.py:
   * no draft latents, no refiner, no HIRES_REUSE; the manifest is still keyed by line+text hash
 
 The audio path is unchanged: TTS -> atempo -> PixaromaH3AudioSync freezes the recording into the
-AV latent. That node's behaviour on FL2VA is the open question this branch exists to measure;
-the gates are lip correlation >= 0.15, face sim >= 0.75, and <= 400 s per 8 s clip.
+AV latent. Measured on 2026-12-01 (4060 Ti 16 GB, 1280x800 / 158 frames): 4-step Sage 501 s at
+76 s per output second, i.e. parity with the production draft+refine; 2-step Sage 350 s but soft.
+Use this as a preview/blocking path, not as a faster final-delivery path, until a ref2va adapter
+exists. Details: lab/05_pi_h3/README.md.
 
 usage: produce_pi.py <episode.json> <voice.pt> <workdir> [render_w=1280] [render_h=800]
-env (overridable): H3_PI_STEPS=4  H3_PI_SPARK=0  H3_PI_SAGE=0  JC_CROP=0.10
+env (overridable): H3_PI_STEPS=4  H3_PI_SPARK=0  H3_PI_SAGE=1  JC_CROP=0.10
                    HIRES_TEMPO=1.2  HIRES_SNAP=auto  HIRES_QC_RETRY=0
                    PPI_PRINT_ONLY=1  (resolve and print the configuration, render nothing)
 """
@@ -27,6 +29,7 @@ DEFAULTS = {
     'HIRES_SAGE': '0',
     'HIRES_CLEAN': '1',
     'H3_PI_STEPS': '4',
+    'H3_PI_SAGE': '1',
 }
 
 here = os.path.dirname(os.path.abspath(__file__))

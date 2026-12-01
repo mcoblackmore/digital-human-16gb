@@ -31,10 +31,10 @@ env:
   H3_PI_NO_DWD=1     non-DWD adapter: decode the video with the VAE instead of DWD Decode
   H3_PI_DRY=1        print the API graph and exit without uploading or rendering
 
-Expectations on the 4060 Ti 16 GB (third-party 3060 12 GB: 768p/8 s = 404 s at 4 steps,
-262 s at 2 steps): 8 s 720p direct should land around 300-400 s at 4 steps -- versus ~620 s for
-the current draft+refine path. Validate lip correlation (>=0.15; production 0.188, HyperFlow
-0.042), face sim (>=0.75) and identity before trusting it.
+Measured on the 4060 Ti 16 GB (1280x800, 158 frames, seed 3, L03 6.24 s): 4-step dense 731 s,
+4-step Sage 501 s, 2-step Sage 350 s but visibly softer (bottom-band sharpness 136 -> 81),
+Spark 541 s. The 4-step path is at parity with the production 720p draft+refine (78 s/s), so this
+is a preview tool until a ref2va adapter exists. See lab/05_pi_h3/README.md.
 """
 import json, os, sys, time
 import comfy
