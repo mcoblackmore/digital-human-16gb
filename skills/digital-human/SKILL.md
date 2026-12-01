@@ -135,6 +135,8 @@ python scripts\produce_pi.py episode.json voice.pt work_pi 1280 800
 - **限制**：不支持 `HIRES_CHAIN=ref1s|video`（FL2VA 没有参考视频输入），只支持 `off|frame`；DWD 适配器必须配 `DWD Decode`，非 DWD 适配器设 `H3_PI_NO_DWD=1`。
 - **DWD 与 AudioSync 的接口风险**：若 `DWD Decode` 报 `No DWD pixels for this latent`，先用 `H3_PI_NO_SYNC=1` 对照，确认是音频冻结导致；仍报就换非 DWD 适配器（`pi_h3_4step_adapter.safetensors`）+ `H3_PI_NO_DWD=1`。
 - **未验证点**：官方没在 FL2VA 上验证过 AudioSync。若口型相关 <0.15，这条路只保留 2 步预览，说话仍走 3A。
+- **环境要求（实测 4060 Ti 16 GB / 32 GB）**：ComfyUI **≥ 0.45**（本机 0.47.0），`ComfyUI-piFlow`，`av >= 17.1`；VHS 不再需要（`h3_pi.py` 用核心 `CreateVideo` + `SaveVideo`）。16 GB 卡启动必须加 `--cache-none --disable-smart-memory --disable-async-offload`，否则文本编码器 13.5 GB 不释放，加载 21 GB UNet 时报 `Windows fatal exception: access violation`。
+- **隔离 lab（本机）**：`D:\hf_pi_lab`（ComfyUI 0.47 + 独立 python 副本，端口 8190），生产模型通过 `extra_model_paths.yaml` 只读挂载；新模型只放 lab 的 `models/loras`、`models/vae`。
 
 ### 3A-3. SageAttention：每个环节省 22–32%（16 GB / sm89 实测）
 

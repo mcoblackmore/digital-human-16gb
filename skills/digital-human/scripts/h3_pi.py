@@ -86,7 +86,7 @@ if NO_DWD and 'dwd' in ADAPTER.lower():
 
 g = {
     "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": UNET, "weight_dtype": "default"}},
-    "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": CLIP, "type": "minimax", "device": "default"}},
+    "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": CLIP, "type": "minimax", "device": "cpu"}},
     "vae": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
     "avae": {"class_type": "VAELoader", "inputs": {"vae_name": AVAE}},
     "adapt": {"class_type": "Load LakonLab Adapter", "inputs": {
@@ -149,10 +149,10 @@ if NO_DWD:
     g["dec"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}}
 else:
     g["dec"] = {"class_type": "DWD Decode", "inputs": {"samples": ["sample", 0]}}
-g["save"] = {"class_type": "VHS_VideoCombine", "inputs": {
-    "images": ["dec", 0], "audio": ["audio", 0], "frame_rate": 24, "loop_count": 0,
-    "filename_prefix": "h3_pi", "format": "video/h264-mp4",
-    "pingpong": False, "save_output": True}}
+g["video"] = {"class_type": "CreateVideo", "inputs": {
+    "images": ["dec", 0], "fps": 24, "audio": ["audio", 0]}}
+g["save"] = {"class_type": "SaveVideo", "inputs": {
+    "video": ["video", 0], "filename_prefix": "h3_pi", "format": "mp4"}}
 
 print(f'H3 pi FL2VA {W}x{H}, {LEN} frames, {STEPS} steps (max_raw_t {MAXRAW}), '
       f'adapter={ADAPTER}, spark={SPARK} sage={SAGE} sync={not NO_SYNC} dwd={not NO_DWD}',
