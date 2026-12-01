@@ -118,7 +118,8 @@ FL2VA + pi-H3 4 步 + DWD，1280×800 直出（~8 s / 192 帧）
 ```
 
 - **先验闸门再替换生产**：8 s 720p ≤400 s；口型相关 ≥0.15（生产 0.188，HyperFlow 0.042 被否）；身份 sim ≥0.75；音轨与配音一致（AudioSync 冻结，不是模型重念）。
-- **模型（约 25 GB）**：见 `reference/models.md` 的 pi-H3 表；`ComfyUI-piFlow` 必须有，`ComfyUI-Spark-H3` 可选。
+- **模型（约 28 GB 新增）**：见 `reference/models.md` 的 pi-H3 表；`ComfyUI-piFlow` 必须有，`ComfyUI-Spark-H3` 可选。
+- **画布工作流**：`workflows/pi-H3 直出（Spark SM89）.json` 和 `workflows/pi-H3 直出（内置 Sol）.json`，来自官方仓库（和视频作者用的是同一套 piFlow + DWD 链路，不需要 Patreon 那份）。官方画布是“模型自己生成声音”，要配音驱动，需把 `PixaromaH3AudioSync` 插在 `MiniMaxH3ImageToVideo` 的 LATENT 与采样器之间，并把 AudioSync 的 model 输出接到 guider。
 - **入口**：`produce_pi.py`（固定 `HIRES_ENGINE=pi`、render 1280×800、crop 0.10、TEMPO 1.2）。
 - **单段试跑**（先量口型和身份，别直接跑整片）：
 
